@@ -6,6 +6,7 @@
   "refmap": "strikeafterswing.fabric121.refmap.json",
   "mixins": [
     "LivingEntityAccessor",
+    "MobAccessor",
     "MobAttackMixin",
     "MinecraftServerTickMixin",
     "SwingDurationMixin"

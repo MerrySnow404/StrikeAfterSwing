@@ -24,6 +24,25 @@
 - 改完保存即生效，不需要重启：模组最多每 2 秒按文件的修改时间/大小检查一次。删除文件会退回原版时长且不再自动重建；重载时 JSON 坏掉则保留上一次生效的倍率并写日志警告。
 - JSON 不是对象、某个值不是数字/为负/为 NaN 时，只有那条被忽略并写入日志警告，其余条目照常生效；整份文件解析失败时保留上一次生效的倍率并警告一次（首次加载就失败则等于全部 `1.0`）。
 
+## 生物黑名单
+
+`config/strikeafterswing/blacklist.json` 里的生物完全不受本模组影响，一律走原版：
+
+```json
+[
+  "minecraft:zombie",
+  "modid:custom_mob"
+]
+```
+
+- 是一个实体类型 id 的 JSON 数组，写法和 `windup.json` 的键一致（`minecraft:zombie`、`modid:custom_mob`）。
+- 名单上的生物**既不延后攻击，也不缩放前摇**：命中时机和挥击动画都保持原版，`windup.json` 里给同一个实体写的倍率也一并失效——黑名单优先于倍率。
+- 判定的是**攻击者**：列出的生物自己挥出的攻击不再被本模组接管；它作为挨打的一方的处理与原版一致，不受本模组影响，所以列进去也没有额外作用。
+- 文件不存在时首次加载会写入空的 `[]`，所以不配就等于没有任何生物被排除，升级后行为不变。
+- 与 `windup.json` 共用同一套热重载：最多每 2 秒按修改时间/大小检查一次，改完保存即生效；删除文件会清空名单且不再自动重建；重载时 JSON 坏掉则保留上一次生效的名单并写日志警告。
+- JSON 不是数组时整份文件按空名单处理并写入日志警告；数组里某个元素不是字符串时只有那一条被忽略，其余条目照常生效。
+- 客户端与服务端各读自己实例的那份配置；只影响生物攻击，玩家不受影响。
+
 ## IDEA
 
 直接打开任意 `targets/<loader>-<version>/` 目录。IDEA 会导入当前 target 与可编辑的 `../../common` 源码模块，只下载该 target 的加载器和 Minecraft 依赖。
@@ -110,7 +129,7 @@ ci.attempts=3
 
 ## 行为测试
 
-`scripts/behavior-test/` 在真实专用服务器上验证运行期行为，而不是只检查 mixin 是否注入成功。一次运行按顺序跑 5 个场景，每个场景自己写一份 `windup.json` 配置并搭一组竞技场（一只当攻击者的怪物 + 一名紧贴它的 `NoAI` 村民，怪物获取目标后立即攻击）；所有时间戳都来自 `time query gametime`，量的是游戏 tick，不受服务器卡顿影响。
+`scripts/behavior-test/` 在真实专用服务器上验证运行期行为，而不是只检查 mixin 是否注入成功。一次运行按顺序跑 10 个场景，每个场景自己写一份 `windup.json` 配置（`blacklist` 与 `deleted-blacklist` 还会同时改 `blacklist.json`）并搭一组竞技场（一只当攻击者的怪物 + 一名紧贴它的 `NoAI` 村民，怪物获取目标后立即攻击）；所有时间戳都来自 `time query gametime`，量的是游戏 tick，不受服务器卡顿影响。
 
 | 场景 | 做什么 | 断言 |
 | --- | --- | --- |
@@ -118,13 +137,18 @@ ci.attempts=3
 | `multiplier` | 就地写入 `{"minecraft:husk": 20.0}`，与没有配置条目的僵尸在同一轮对比 | 尸壳首击 ≥ 100 tick（≈ 20 × 6）；僵尸 ≤ 90 tick（原版 6 tick + 索敌相位，历史实测 22–62）；两者相差 ≥ 40 tick |
 | `broken-config` | 就地写入截断的 JSON | 保留上一场景的 x20 倍率（首击仍 ≥ 100 tick），而不是退回原版 |
 | `deleted-config` | 删除配置文件 | 回退到原版时长（首击 ≤ 90 tick） |
-| `reach` | 两只满级疲劳尸壳，其中一只的村民在 +200 tick 被传出攻击范围 | 对照场必须命中（证明这只尸壳确实挥了）；撤离场在对照场挨打之后再观察 60 tick 仍未掉血——那时它本该结算的那次命中早已过去 |
+| `reach` | 两只满级疲劳尸壳，其中一只的村民在 +200 tick 被传出攻击范围 | 对照场必须命中（证明这只尸壳确实挥了）；撤离场在对照场挨打之后再观察 60 tick 仍未掉血——那时它本该结算的那次命中已经过去 |
+| `vertical` | 两只满级疲劳尸壳，其中一只的村民在 +200 tick 被抬到攻击者头顶上方 3 格的平台上（模拟攻击者自己把目标击飞/上抛） | 对照场必须命中；被抬起的村民也必须被这次已经入队的命中打中——原版一旦进入 `doHurtTarget` 就不再判范围，而范围复检只看水平位移。原版近战盒（`Mob#getAttackBoundingBox` 的 `inflate(..., 0.0, ...)`）垂直零容差，这次复检又发生在整个挥击时长之后，少了"忽略 Y"这一步目标被抬起 2 格以上整次命中就作废；抬 1 格仍在攻击者身高范围内，两种实现都命中，所以断言取 3 格 |
+| `shorter-windup` | 就地写入 `{"minecraft:husk": 0.01}`，竞技场用灌满级疲劳的尸壳（原版挥击 518 tick，×0.01 后四舍五入为 5 tick） | 首击 ≤ 150 tick：倍率小于 1 时同样要缩短前摇（只放大不缩小的话这一场会落在 ~518） |
+| `ignored-entry` | 就地写入 `{"minecraft:husk": "not a number", "minecraft:zombie": 20.0}` | 坏值只作废自己：僵尸仍按 x20 延后（首击 ≥ 100 tick，证明整份文件没有被那条坏值带崩），尸壳退回原版时长（首击 ≤ 90 tick） |
+| `blacklist` | 就地写入 `{"minecraft:husk": 20.0, "minecraft:zombie": 20.0}` 和 `["minecraft:husk"]`，让 `windup.json` 的倍率和黑名单同时命中同一只尸壳 | 黑名单优先于倍率：被列入的尸壳必须按原版时长命中（首击 ≤ 90 tick，即连它自己的 x20 条目也不生效）；黑名单没点名的僵尸仍按 x20 延后（首击 ≥ 100 tick），证明黑名单只排除它写的那几类生物 |
+| `deleted-blacklist` | 就地删除 `blacklist.json`（`windup.json` 保留 `{"minecraft:husk": 20.0}`） | 名单被清空：尸壳重新按 x20 延后（首击 ≥ 100 tick），而不是继续停在原版时长 |
 
 `deferral` 用尸壳当攻击者是因为原版 `Husk#doHurtTarget` 会在命中时挂饥饿，而它拿 `super.doHurtTarget(...)` 的返回值当判据——这个场景因此顺带验证「附加效果不会早于命中」，正是取消攻击却谎报命中的老 bug 会踩到的点。疲劳场挥击 518 tick，谎报命中时 debuff 会早 500 tick 左右，正常则与掉血同 tick，两者不会混淆；基准场只有 6 tick，采样粒度不足以区分，所以对它只检查"饥饿出现过"。
 
-`multiplier`、`broken-config`、`deleted-config` 都在**服务器运行中**改配置文件，因此同时验证配置热重载：改完不重启，最多 2 秒后生效（场景写文件后会先等 5 秒再搭场地，确保下一次挥击是在模组察觉之后才入队的）。
+`multiplier`、`broken-config`、`deleted-config`、`blacklist`、`deleted-blacklist` 都在**服务器运行中**改配置文件，因此同时验证配置热重载：改完不重启，最多 2 秒后生效（场景写文件后会先等 5 秒再搭场地，确保下一次挥击是在模组察觉之后才入队的）。
 
-9 个 target 全部实测（每个都跑满 5 个场景）：`deferral` 差值 511–519（理论 `518 − 6 = 512`，多出的几 tick 是尸壳首次索敌的相位）；`multiplier` 尸壳 120–141、无条目僵尸 6–54，两者相差 66–134 tick；`broken-config` 120–142；`deleted-config` 25–48；`reach` 对照场 518–557 命中、撤离场在整个观察时段内无伤。把 mixin 列表清空使模组失效后，`deferral` 的差值掉到个位数，测试 FAIL。
+9 个 target 全部实测（最近一轮每个都跑满 10 个场景，全部 PASS），历次运行的数值范围：`deferral` 差值 511–519（理论 `518 − 6 = 512`，多出的几 tick 是尸壳首次索敌的相位）；`multiplier` 尸壳 120–141、无条目僵尸 6–54，两者相差 66–134 tick；`broken-config` 120–142；`deleted-config` 25–48；`shorter-windup` 首击 4–28（不缩放的话这一场会落在 ~518）；`ignored-entry` 坏条目尸壳 6–28 退回原版时长、同一份文件里的 x20 僵尸 139–180 照常延后；`reach` 对照场 518–557 命中、撤离场在整个观察时段内无伤；`vertical` 对照场 518–559 命中、被抬起的村民 517–557 命中（范围复检只看水平位移之前，它在 700 tick 窗口内完全不掉血，抬 2 格就已经如此）。`blacklist` 与 `deleted-blacklist` 是后加的两个场景，9 个 target 也各跑了一轮：被列入黑名单的尸壳首击 1–43 tick 落回原版（连它自己那条 x20 也不生效），同一份配置里没被点名的僵尸 140–143 tick 照常延后，删掉 `blacklist.json` 后尸壳重新落在 120–143 tick。把 mixin 列表清空使模组失效后，`deferral` 的差值掉到个位数，测试 FAIL。
 
 驱动器负责准备 `targets/<name>/run/`（写入 `eula=true`、开启 RCON 的 `server.properties`，并把 `pause-when-empty-seconds` 设为 0 —— 服务器默认在无人时自动暂停，会让 `gametime` 冻结、生物停止 tick）、启动专用服务器、运行 `behavior_test.py` 并在结束时停服。等所有测试生物能被 tag 选择器选中后才开始计时，避免刚召唤的实体在区块状态稳定前查不到。一个 target 约 3–5 分钟（首次要生成世界；只想跑其中几个场景时给 `behavior_test.py` 传 `--scenarios deferral,reach`）。`JAVA_HOME` 必须指向该 target 在 `ci.properties` 中声明的 JDK：
 
@@ -139,9 +163,30 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.x'
 { "rconPort": 25581, "serverPort": 25571 }
 ```
 
-该文件也可覆盖命令模板，键为 `rconPort`、`serverPort`、`worldSetup`、`siteSetup`、`spawnTarget`、`spawnAttacker`、`longSwing`、`slowAttacker`、`escapeTarget`、`queryEffects`、`queryHealth`、`queryTargetEffects`、`queryTick` 以及可选的 `assertions`；默认模板见 `scripts/behavior-test/commands.json`，占位符有 `{x} {y} {z} {padY} {padX1} {padX2} {padZ1} {padZ2} {attackerX} {escapeX} {attacker} {targetTag} {attackerTag} {tag}`。`forceload` 的参数是方块坐标，模板用 `{padX1} {padZ1} {padX2} {padZ2}` 覆盖整个场地矩形——全新世界里漏掉其中任何一个区块，紧接着的 `fill` 就会报 `That position is not loaded`；`spawnAttacker` 里的 `{attacker}` 由场景指定（尸壳或僵尸）。场景定义和断言本身对所有 target 一致，版本间的命令语法差异只写在这个文件里。
+该文件也可覆盖命令模板，键为 `rconPort`、`serverPort`、`worldSetup`、`siteSetup`、`spawnTarget`、`spawnAttacker`、`longSwing`、`slowAttacker`、`escapeTarget`、`liftPad`、`liftTarget`、`queryEffects`、`queryHealth`、`queryTargetEffects`、`queryTick` 以及可选的 `assertions`；默认模板见 `scripts/behavior-test/commands.json`，占位符有 `{x} {y} {z} {padY} {padX1} {padX2} {padZ1} {padZ2} {attackerX} {escapeX} {liftY} {liftPadY} {attacker} {targetTag} {attackerTag} {tag}`。`forceload` 的参数是方块坐标，模板用 `{padX1} {padZ1} {padX2} {padZ2}` 覆盖整个场地矩形——全新世界里漏掉其中任何一个区块，紧接着的 `fill` 就会报 `That position is not loaded`；`spawnAttacker` 里的 `{attacker}` 由场景指定（尸壳或僵尸）。场景定义和断言本身对所有 target 一致，版本间的命令语法差异只写在这个文件里。
 
 失败时看命令输出和 `targets/<name>/run/behavior-test-server.log`。
+
+### 排查别的模组的攻击者
+
+默认场景只用原版尸壳和僵尸。要回答「本模组是否弄坏了某个模组生物的攻击」，用 `scripts/behavior-test/modded-attacker-probe.py`：它复用同一套 RCON 机制，搭一个小场地、按你给的 NBT 召唤一个模组攻击者和一名 `NoAI` 旁观者，然后报告旁观者第一次掉血的 tick。把模组 jar 放进 `targets/<name>/run/mods/`（NeoForge dev 会从这里加载）、启动 `runServer`，再用环境变量指定攻击者即可：
+
+```powershell
+$env:PROBE_ATTACKER = 'modulargolems:metal_golem'
+$env:PROBE_ATTACKER_NBT = 'Tags:["{tag}"],PersistenceRequired:1b'
+$env:PROBE_VICTIM = 'zombie'
+python .\scripts\behavior-test\modded-attacker-probe.py
+```
+
+给攻击者灌满级挖掘疲劳（`PROBE_FATIGUE=1`）能把「伤害是否被本模组延后」量出来：延后的话首击落在 518 tick 附近，不延后则立刻掉血——生物自己覆写了 `Mob#doHurtTarget` 且不调 `super` 时就是后者。`PROBE_LIFT=<tick>:<格数>` 复现「目标在挥击期间被垂直位移」，也就是 `vertical` 场景的机制。
+
+2026-09 在 `neoforge-1.21.1` 上实测过三种模组攻击者（满级疲劳，旁观者在 +200 tick 被抬 3 格）：
+
+| 攻击者 | 正常首击 | 目标被抬 3 格 | 说明 |
+| --- | --- | --- | --- |
+| 车万女仆 `touhou_little_maid:maid`（持剑 + `touhou_little_maid:attack` 任务） | 520 tick（被延后） | 完全不掉血 | 走 `EntityMaid#doHurtTarget` → `super` → `Mob#doHurtTarget`，本模组正常接管；女仆自己重写的 `isWithinMeleeAttackRange` 是 3D 距离判定（`ENTITY_INTERACTION_RANGE` = 2），所以垂直方向有约 2 格容差，抬 3 格就超出 |
+| 傀儡装配 `modulargolems:humanoid_golem` | 518 tick（被延后） | 完全不掉血 | 走 `AbstractGolemEntity#doHurtTarget` → `Mob#doHurtTarget` |
+| 傀儡装配 `modulargolems:metal_golem`（大型金属傀儡） | 21 tick（**没有被延后**） | 不适用 | `MetalGolemEntity#doHurtTarget` 自己算伤害（`performRangedDamage` → `target.hurt(...)`），不调 `super`，本模组的 mixin 碰不到它 |
 
 `.github/workflows/verify-common.yml` 的每个 target job 在 `clean build` 之后执行同一条命令，因此改动 `scripts/behavior-test/**` 或 `targets/*/behavior-test.json` 也会触发完整矩阵。
 

@@ -19,6 +19,25 @@ Every behaviour the mod implements gets its own scenario on a live dedicated ser
 5. ``reach`` - the deferred hit re-checks melee reach. Two long-swing husks, one whose villager
    is teleported out of reach during the windup (must stay unharmed) and one whose villager
    stays put (must be hit, proving the husk really did swing).
+6. ``vertical`` - the same re-check must ignore the vertical axis. Two long-swing husks, one
+   whose villager is lifted onto a platform above the attacker's head during the windup. A mob
+   whose own attack launches its target (a slam, an explosion, a modded knock-up) leaves a
+   queued hit in exactly that geometry, and vanilla applies an attack it has already committed
+   to, so the hit must land.
+7. ``shorter-windup`` - the multiplier works in both directions. x0.01 on a 518 tick swing is 5
+   ticks, so the hit has to land almost immediately; a multiplier that only ever lengthens the
+   windup would leave this arena at ~518.
+8. ``ignored-entry`` - a single bad value is dropped on its own while the rest of the file keeps
+   working. A non-numeric husk entry next to a x20 zombie entry: the husk must fall back to
+   vanilla timing and the zombie must still be scaled, which is what shows the bad entry did not
+   take the whole file down.
+9. ``blacklist`` - ``blacklist.json`` takes a mob out of the mod entirely. A husk listed there
+   keeps vanilla timing even though ``windup.json`` scales it x20, which is what shows the mod
+   leaves that attacker alone instead of merely scaling its windup; the zombie next to it proves
+   the blacklist only excludes what it names.
+10. ``deleted-blacklist`` - deleting the blacklist file while the server runs puts every mob back
+   on the mod (the husk goes back to its x20 deferral), the same deletion fallback the windup
+   file already has.
 
 The first hit on each villager is timestamped with ``time query gametime``, so every number is
 in game ticks and therefore independent of server lag. With the mod loaded the long-swing
@@ -62,6 +81,10 @@ MULTIPLIER_SITE = 'scaled'
 VANILLA_SITE = 'vanilla'
 KEPT_SITE = 'kept'
 FALLBACK_SITE = 'fallback'
+BLACKLISTED = ['minecraft:husk']
+BLACKLISTED_SITE = 'blacklisted-husk'
+LISTED_ZOMBIE_SITE = 'listed-zombie'
+RELEASED_SITE = 'released-husk'
 
 # Arena A stays inside the spawn chunks; arena B needs the chunk of its own position loaded,
 # which siteSetup does with proper chunk coordinates.
@@ -115,6 +138,77 @@ SCENARIOS = [
              'padXRadius': 32, 'escapeTo': 130, 'settleAfter': 'reach-control'},
         ],
     },
+    {
+        'name': 'vertical',
+        'config': DELETED,
+        # The attacker commits to its hit while the villager is still next to it, and the villager
+        # is then lifted onto a platform above the attacker's head, mid-windup. That is what a mob
+        # whose own attack launches its target (a slam, an explosion, a modded knock-up) does to
+        # the geometry a deferred hit is resolved against; the hit was already decided, so it must
+        # still land. The control arena only proves this husk really swings.
+        #
+        # The re-check has to ignore the vertical axis: vanilla's melee box is inflated
+        # horizontally only (Mob#getAttackBoundingBox inflates by 0 on Y), so without that the
+        # whole hit is dropped. A one block lift is still inside the husk's own body height and
+        # passes either way, which is what identifies the vertical extent as the cause.
+        'windowTicks': 700,
+        'sites': [
+            {'name': 'vertical-control', 'x': 0, 'longSwing': True},
+            {'name': 'vertical-lift', 'x': 100, 'longSwing': True, 'liftTo': 3},
+        ],
+    },
+    {
+        'name': 'shorter-windup',
+        'config': {'minecraft:husk': 0.01},
+        # The multiplier has to work in both directions. A husk at Mining Fatigue 255 swings for
+        # 518 ticks; x0.01 rounds that down to 5, so the hit has to land almost immediately. If the
+        # multiplier were only applied when it lengthens the windup, this arena would land at ~518
+        # and fail the bound.
+        'windowTicks': 300,
+        'sites': [
+            {'name': 'shortened', 'x': 0, 'longSwing': True},
+        ],
+    },
+    {
+        'name': 'ignored-entry',
+        'config': {'minecraft:husk': 'not a number', 'minecraft:zombie': MULTIPLIER},
+        # A single bad value must be dropped on its own, with a warning, while the rest of the file
+        # keeps working - the same tolerance the whole-file cases above do not cover. The zombie is
+        # what proves it: x20 still applies to it, so the bad husk entry cannot have taken the whole
+        # file down with it. The husk itself must simply fall back to vanilla timing.
+        'windowTicks': 500,
+        'sites': [
+            {'name': 'bad-entry-husk', 'x': 0, 'attacker': 'husk', 'hunger': False},
+            {'name': 'valid-entry-zombie', 'x': 100, 'attacker': 'zombie', 'hunger': False},
+        ],
+    },
+    {
+        'name': 'blacklist',
+        'config': {'minecraft:husk': MULTIPLIER, 'minecraft:zombie': MULTIPLIER},
+        'blacklist': BLACKLISTED,
+        # The blacklist outranks the multiplier and is not a shorter windup: the listed husk still
+        # has a x20 entry of its own, yet its hit has to land with vanilla timing, which is what
+        # shows the mod leaves a blacklisted attacker completely alone. The zombie it does not name
+        # proves the blacklist only excludes what is on it. Both files are rewritten while the
+        # server runs, so this also proves blacklist.json is picked up without a restart.
+        'windowTicks': 500,
+        'sites': [
+            {'name': BLACKLISTED_SITE, 'x': 0, 'attacker': 'husk', 'hunger': False},
+            {'name': LISTED_ZOMBIE_SITE, 'x': 100, 'attacker': 'zombie', 'hunger': False},
+        ],
+    },
+    {
+        'name': 'deleted-blacklist',
+        'config': {'minecraft:husk': MULTIPLIER},
+        # The blacklist has the same deletion fallback as the multiplier file: removing it takes
+        # every mob off the list again (and must not leave a stale copy in memory). The husk's x20
+        # entry makes that visible - deferred again means it is no longer blacklisted.
+        'blacklist': DELETED,
+        'windowTicks': 500,
+        'sites': [
+            {'name': RELEASED_SITE, 'x': 0, 'attacker': 'husk', 'hunger': False},
+        ],
+    },
 ]
 
 DEFAULT_ASSERTIONS = {
@@ -143,6 +237,10 @@ DEFAULT_ASSERTIONS = {
     'minScaledFirstHitTick': 100,
     'maxVanillaFirstHitTick': 90,
     'minTypeSeparationTicks': 40,
+    # shorter-windup scenario: x0.01 on a 518 tick swing is 5 ticks, so the hit lands within the
+    # targeting phase. The bound has to stay far below 518 (the unscaled value) and far above the
+    # observed targeting phase (which has reached ~100 ticks under load).
+    'maxShortenedFirstHitTick': 150,
     'escapeAtTick': 200,
     # How long the escape arena keeps being watched after its paired control arena took the hit
     # that the escape arena would have taken at the same moment. The two attackers swing in
@@ -150,6 +248,10 @@ DEFAULT_ASSERTIONS = {
     # land; this is what keeps the scenario from sitting out the whole window.
     'escapeGraceTicks': 60,
     'minReachControlHits': 1,
+    # vertical scenario: the lift happens at the same point of the windup as the escape above, and
+    # the arena is watched until well past the 518 tick settlement plus the attacker's targeting
+    # phase (observed first hits on a long-swing arena sit at 518..557).
+    'liftAtTick': 200,
 }
 
 
@@ -201,6 +303,10 @@ def context_for(site, scenario):
         'padZ2': z + pad_z,
         'attackerX': x + ATTACKER_OFFSET,
         'escapeX': site.get('escapeTo', x),
+        # A site that lifts its villager gets a 1x1 platform one block under the lifted position,
+        # so the villager stands on it instead of falling straight back into melee reach.
+        'liftY': ENTITY_Y + site.get('liftTo', 0),
+        'liftPadY': ENTITY_Y + site.get('liftTo', 0) - 1,
         'attacker': site.get('attacker', 'husk'),
         'targetTag': 'sas_target_%s_%s' % (name, RUN_TAG),
         'attackerTag': 'sas_attacker_%s_%s' % (name, RUN_TAG),
@@ -318,13 +424,13 @@ def wait_for_tick_rate(connection, settings, assertions):
         'waiting %ds' % (ticks_in_three_seconds, assertions['tickRateWaitSeconds']))
 
 
-def config_path(target):
+def config_path(target, filename='windup.json'):
     return os.path.join(REPO_ROOT, 'targets', target, 'run', 'config', 'strikeafterswing',
-                        'windup.json')
+                        filename)
 
 
 def apply_config(path, config):
-    """Writes (or deletes) the windup config the way a server admin would."""
+    """Writes (or deletes) one of the mod's config files the way a server admin would."""
     if config is DELETED:
         if os.path.isfile(path):
             os.remove(path)
@@ -352,6 +458,7 @@ def build_sites(connection, settings, assertions, scenario, site_defs):
             'lastHealth': None,
             'targetGone': False,
             'escapedAt': None,
+            'liftedAt': None,
             'observedTicks': 0,
             'windowTicks': scenario.get('windowTicks', assertions['windowTicks']),
         })
@@ -408,6 +515,21 @@ def escape_target(connection, settings, assertions, state):
     return response
 
 
+def lift_target(connection, settings, assertions, state):
+    """Lifts a villager out of the attacker's vertical band while its hit is still queued.
+
+    The platform goes down first so the villager stays up there: a target that is only given
+    upward velocity falls straight back into reach before the windup is over, which would not
+    reproduce what a launching attack does to a queued hit.
+    """
+    require_command(connection, expand(settings['liftPad'], state['context']))
+    response = require_command(connection,
+                               expand(settings['liftTarget'], state['context']),
+                               allow_empty=False)
+    state['liftedAt'] = True
+    return response
+
+
 def sample(connection, settings, assertions, states, window_ticks, start_tick):
     """Polls every arena until the window closes or every arena has what it needs."""
     def satisfied(state, tick):
@@ -445,6 +567,10 @@ def sample(connection, settings, assertions, states, window_ticks, start_tick):
                     and state['escapedAt'] is None
                     and tick >= assertions['escapeAtTick']):
                 escape_target(connection, settings, assertions, state)
+            if (state['site'].get('liftTo') is not None
+                    and state['liftedAt'] is None
+                    and tick >= assertions['liftAtTick']):
+                lift_target(connection, settings, assertions, state)
 
             # Hunger is read first: a hit applies its damage and then its debuff in the same
             # tick, so observing the debuff already implies that hit's damage was applied. Both
@@ -478,14 +604,17 @@ def sample(connection, settings, assertions, states, window_ticks, start_tick):
         time.sleep(0.02)
 
 
-def run_scenario(connection, settings, assertions, scenario, path):
+def run_scenario(connection, settings, assertions, scenario, path, blacklist_path):
     print('')
     print('    scenario %-14s config: %s' % (scenario['name'],
                                              apply_config(path, scenario['config'])))
-    # The mod re-reads the file on a timer and only when a mob is actually attacking, so wait
+    print('    %-23sblacklist: %s'
+          % ('', apply_config(blacklist_path, scenario.get('blacklist', DELETED))))
+    # The mod re-reads both files on a timer and only when a mob is actually attacking, so wait
     # in every scenario, deletions included: the next scenario's first swing has to happen more
     # than one check interval after the rewrite, or it would still be queued with the old
-    # multiplier (which is exactly what a stale-config test must not measure).
+    # multiplier (which is exactly what a stale-config test must not measure). A scenario that
+    # does not name a blacklist deletes the file, so no scenario inherits an earlier one's list.
     time.sleep(assertions['reloadWaitSeconds'])
 
     # Start from a clean world: leftover mobs from an earlier scenario would fight on their own
@@ -505,16 +634,18 @@ def report_scenario(scenario, states):
     print('      %-16s %-10s %-10s %-6s %s'
           % ('arena', 'first hit', 'hunger', 'hits', 'final health'))
     for state in states:
-        escape = ''
+        note = ''
         if state['site'].get('escapeTo') is not None:
-            escape = '  (villager escaped)' if state['escapedAt'] else '  (escape never ran!)'
+            note = '  (villager escaped)' if state['escapedAt'] else '  (escape never ran!)'
+        if state['site'].get('liftTo') is not None:
+            note = '  (villager lifted)' if state['liftedAt'] else '  (lift never ran!)'
         print('      %-16s %-10s %-10s %-6d %s%s' % (
             state['site']['name'],
             state['firstHitTick'],
             state['firstHungerTick'],
             state['hits'],
             'target removed' if state['targetGone'] else state['lastHealth'],
-            escape))
+            note))
 
 
 def by_name(states, name):
@@ -661,11 +792,127 @@ def check_reach(states, assertions):
           % (control['firstHitTick'], escape['observedTicks'], assertions['escapeGraceTicks']))
 
 
+def check_vertical(states, assertions):
+    control = by_name(states, 'vertical-control')
+    lifted = by_name(states, 'vertical-lift')
+
+    if not lifted['liftedAt']:
+        raise TestFailure('the villager was never lifted: the lift step did not run, so this '
+                          'scenario proves nothing')
+    if control['hits'] < assertions['minReachControlHits']:
+        raise TestFailure('vertical-control arena took no damage in %d ticks: its husk never '
+                          'swung, so the lifted arena cannot be judged either'
+                          % control['observedTicks'])
+    if lifted['firstHitTick'] is None:
+        raise TestFailure('the villager was lifted onto the platform above the husk %d ticks '
+                          'into a %d tick windup and the deferred hit never landed in %d ticks: '
+                          'the hit is dropped because the target is out of the attacker vertical '
+                          'band, even though it was in melee reach when the husk committed'
+                          % (assertions['liftAtTick'], FATIGUE_SWING, lifted['observedTicks']))
+
+    print('      control husk (villager stayed) hit at %d; the villager that was lifted above '
+          'the husk at tick %d was still hit at %d, so a vertical displacement during the windup '
+          'does not void the hit'
+          % (control['firstHitTick'], assertions['liftAtTick'], lifted['firstHitTick']))
+
+
+def check_shorter(states, assertions):
+    shortened = by_name(states, 'shortened')
+
+    if shortened['firstHitTick'] is None:
+        raise TestFailure('shortened arena never took damage within %d ticks: the scaled down '
+                          'deferral never elapsed' % shortened['windowTicks'])
+    if shortened['firstHitTick'] > assertions['maxShortenedFirstHitTick']:
+        raise TestFailure('shortened arena landed its first hit at tick %d, above the %d tick '
+                          'bound: a multiplier below 1 is not shortening the windup (an unscaled '
+                          '%d tick swing would land around %d)'
+                          % (shortened['firstHitTick'], assertions['maxShortenedFirstHitTick'],
+                             FATIGUE_SWING, FATIGUE_SWING))
+
+    print('      husk x0.01 on a %d tick swing landed its first hit at %d, so a multiplier below '
+          '1 shortens the windup too' % (FATIGUE_SWING, shortened['firstHitTick']))
+
+
+def check_ignored_entry(states, assertions):
+    husk = by_name(states, 'bad-entry-husk')
+    zombie = by_name(states, 'valid-entry-zombie')
+
+    if zombie['firstHitTick'] is None:
+        raise TestFailure('valid-entry-zombie never took damage within %d ticks: one bad value '
+                          'in the file took the whole file down instead of being ignored'
+                          % zombie['windowTicks'])
+    if zombie['firstHitTick'] < assertions['minScaledFirstHitTick']:
+        raise TestFailure('valid-entry-zombie landed its first hit at tick %d, below the %d tick '
+                          'bound: the x%g entry next to the bad one did not survive'
+                          % (zombie['firstHitTick'], assertions['minScaledFirstHitTick'],
+                             MULTIPLIER))
+    if husk['firstHitTick'] is None:
+        raise TestFailure('bad-entry-husk never took damage within %d ticks: a bad entry must '
+                          'leave that entity on vanilla timing, not stall its attack'
+                          % husk['windowTicks'])
+    if husk['firstHitTick'] > assertions['maxVanillaFirstHitTick']:
+        raise TestFailure('bad-entry-husk landed its first hit at tick %d, above the %d tick '
+                          'bound: the rejected value is still being applied'
+                          % (husk['firstHitTick'], assertions['maxVanillaFirstHitTick']))
+
+    print('      a non-numeric value was dropped on its own (husk on vanilla timing, first hit '
+          '%d) while the x%g zombie entry next to it still applied (first hit %d)'
+          % (husk['firstHitTick'], MULTIPLIER, zombie['firstHitTick']))
+
+
+def check_blacklist(states, assertions):
+    husk = by_name(states, BLACKLISTED_SITE)
+    zombie = by_name(states, LISTED_ZOMBIE_SITE)
+
+    if zombie['firstHitTick'] is None:
+        raise TestFailure('%s never took damage within %d ticks: the blacklist took the whole '
+                          'config down instead of excluding only what it names'
+                          % (LISTED_ZOMBIE_SITE, zombie['windowTicks']))
+    if zombie['firstHitTick'] < assertions['minScaledFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the x%g '
+                          'entry next to the blacklisted husk did not survive'
+                          % (LISTED_ZOMBIE_SITE, zombie['firstHitTick'],
+                             assertions['minScaledFirstHitTick'], MULTIPLIER))
+    if husk['firstHitTick'] is None:
+        raise TestFailure('%s never took damage within %d ticks: a blacklisted mob must keep '
+                          'vanilla timing, not stall its attack'
+                          % (BLACKLISTED_SITE, husk['windowTicks']))
+    if husk['firstHitTick'] > assertions['maxVanillaFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, above the %d tick bound: the '
+                          'husk is blacklisted, so its own x%g entry must not defer the hit'
+                          % (BLACKLISTED_SITE, husk['firstHitTick'],
+                             assertions['maxVanillaFirstHitTick'], MULTIPLIER))
+    print('      a blacklisted husk kept vanilla timing (first hit %d, own entry x%g) while the '
+          'zombie the blacklist does not name was still deferred (first hit %d)'
+          % (husk['firstHitTick'], MULTIPLIER, zombie['firstHitTick']))
+
+
+def check_released(states, assertions):
+    husk = by_name(states, RELEASED_SITE)
+
+    if husk['firstHitTick'] is None:
+        raise TestFailure('%s never took damage within %d ticks after the blacklist file was '
+                          'deleted' % (RELEASED_SITE, husk['windowTicks']))
+    if husk['firstHitTick'] < assertions['minScaledFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the husk '
+                          'is still blacklisted after the file was deleted, so deleting it did '
+                          'not clear the list'
+                          % (RELEASED_SITE, husk['firstHitTick'],
+                             assertions['minScaledFirstHitTick']))
+    print('      deleting the blacklist file put the husk back on the mod (x%g deferral again, '
+          'first hit %d)' % (MULTIPLIER, husk['firstHitTick']))
+
+
 CHECKS = {
     'deferral': check_deferral,
     'multiplier': check_multiplier,
     'broken-config': check_kept,
     'deleted-config': check_fallback,
+    'shorter-windup': check_shorter,
+    'ignored-entry': check_ignored_entry,
+    'blacklist': check_blacklist,
+    'deleted-blacklist': check_released,
+    'vertical': check_vertical,
     'reach': check_reach,
 }
 
@@ -703,6 +950,7 @@ def main():
           % (port, ', '.join(scenario['name'] for scenario in scenarios)))
 
     path = config_path(args.target)
+    blacklist_path = config_path(args.target, 'blacklist.json')
     connection = None
     failures = []
     try:
@@ -715,7 +963,7 @@ def main():
         wait_for_tick_rate(connection, settings, assertions)
 
         for scenario in scenarios:
-            states = run_scenario(connection, settings, assertions, scenario, path)
+            states = run_scenario(connection, settings, assertions, scenario, path, blacklist_path)
             CHECKS[scenario['name']](states, assertions)
 
         print('')
@@ -740,11 +988,12 @@ def main():
         else:
             print('    (no RCON connection, server left running for inspection)')
         # Never leave a config file behind that a later run would inherit as its starting
-        # state; the mod recreates its default when the file is missing.
-        try:
-            apply_config(path, DELETED)
-        except OSError as error:
-            print('    could not clean up %s: %s' % (path, error))
+        # state; the mod recreates its defaults when the files are missing.
+        for leftover in (path, blacklist_path):
+            try:
+                apply_config(leftover, DELETED)
+            except OSError as error:
+                print('    could not clean up %s: %s' % (leftover, error))
 
     return 1 if failures else 0
 
