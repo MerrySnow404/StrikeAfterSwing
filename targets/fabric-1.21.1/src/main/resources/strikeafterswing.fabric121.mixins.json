@@ -8,6 +8,8 @@
     "LivingEntityAccessor",
     "MobAccessor",
     "MobAttackMixin",
+    "MobAttributeMixin",
+    "BuiltInRegistriesMixin",
     "MinecraftServerTickMixin",
     "SwingDurationMixin"
   ],

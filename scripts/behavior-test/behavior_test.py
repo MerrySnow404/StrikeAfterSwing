@@ -38,6 +38,12 @@ Every behaviour the mod implements gets its own scenario on a live dedicated ser
 10. ``deleted-blacklist`` - deleting the blacklist file while the server runs puts every mob back
    on the mod (the husk goes back to its x20 deferral), the same deletion fallback the windup
    file already has.
+11. ``attribute`` - the attack windup is an entity attribute (``strikeafterswing:attack_windup``,
+   in ticks) and the config multiplier applies on top of it, independently. Three arenas isolate
+   the two factors: a husk at 150 ticks with a x2 entry, a zombie at 150 ticks with no entry, and a
+   husk left at the default 6 ticks with the same x2 entry. Each is set with
+   ``/attribute ... base set``, so this also proves mobs actually carry the attribute (a mob
+   without it fails the command outright).
 
 The first hit on each villager is timestamped with ``time query gametime``, so every number is
 in game ticks and therefore independent of server lag. With the mod loaded the long-swing
@@ -85,6 +91,13 @@ BLACKLISTED = ['minecraft:husk']
 BLACKLISTED_SITE = 'blacklisted-husk'
 LISTED_ZOMBIE_SITE = 'listed-zombie'
 RELEASED_SITE = 'released-husk'
+# The attribute scenario sets the windup attribute to 150 ticks on two of its three arenas; the
+# third stays at the attribute's default (6 ticks, i.e. the vanilla base). 150 keeps the two
+# factors far apart even with the targeting phase noise (a 6 tick swing lands within 22..62).
+WINDUP_TICKS = 150.0
+WINDUP_HUSK_SITE = 'windup-husk'
+WINDUP_ZOMBIE_SITE = 'windup-zombie'
+DEFAULT_WINDUP_SITE = 'default-windup-husk'
 
 # Arena A stays inside the spawn chunks; arena B needs the chunk of its own position loaded,
 # which siteSetup does with proper chunk coordinates.
@@ -209,6 +222,26 @@ SCENARIOS = [
             {'name': RELEASED_SITE, 'x': 0, 'attacker': 'husk', 'hunger': False},
         ],
     },
+    {
+        'name': 'attribute',
+        'config': {'minecraft:husk': 2.0},
+        # The windup attribute replaces the vanilla fixed base and the config multiplier applies
+        # on top of it, independently. Three arenas isolate the two factors with one x2 husk entry:
+        # a husk at 150 ticks (150 x2 = ~300), a zombie at 150 ticks with no entry (~150, so the
+        # attribute alone drives the windup) and a husk left at the default 6 ticks (~12, i.e.
+        # exactly what the mod did before the attribute existed). 150 ticks keeps those signals
+        # far apart: the targeting phase noise is at most ~60 ticks. The attribute is set through
+        # /attribute, so this also proves mobs really carry it: a mob without it makes the command
+        # fail and the scenario aborts.
+        'windowTicks': 600,
+        'sites': [
+            {'name': WINDUP_HUSK_SITE, 'x': 0, 'attacker': 'husk', 'windup': WINDUP_TICKS,
+             'hunger': False},
+            {'name': WINDUP_ZOMBIE_SITE, 'x': 100, 'attacker': 'zombie', 'windup': WINDUP_TICKS,
+             'hunger': False},
+            {'name': DEFAULT_WINDUP_SITE, 'x': 200, 'attacker': 'husk', 'hunger': False},
+        ],
+    },
 ]
 
 DEFAULT_ASSERTIONS = {
@@ -237,6 +270,14 @@ DEFAULT_ASSERTIONS = {
     'minScaledFirstHitTick': 100,
     'maxVanillaFirstHitTick': 90,
     'minTypeSeparationTicks': 40,
+    # attribute scenario: the attribute is 150 ticks and the config entry is x2, so the three
+    # arenas have to land near 150, 300 and 12 ticks. Every bound keeps a wide margin against the
+    # targeting phase noise (a 6 tick swing lands within 22..62 ticks), so a correct run cannot
+    # reach any of them: observed over all nine targets, 152..203 / 311..322 / 12..50 ticks with a
+    # 109..170 tick separation.
+    'minAttributeFirstHitTick': 120,
+    'minAttributeScaledFirstHitTick': 260,
+    'minAttributeSeparationTicks': 80,
     # shorter-windup scenario: x0.01 on a 518 tick swing is 5 ticks, so the hit lands within the
     # targeting phase. The bound has to stay far below 518 (the unscaled value) and far above the
     # observed targeting phase (which has reached ~100 ticks under load).
@@ -308,6 +349,9 @@ def context_for(site, scenario):
         'liftY': ENTITY_Y + site.get('liftTo', 0),
         'liftPadY': ENTITY_Y + site.get('liftTo', 0) - 1,
         'attacker': site.get('attacker', 'husk'),
+        # A site that sets a windup gets its attribute base set to that many ticks before the
+        # villager is spawned; sites without one leave the attribute at its default.
+        'windup': site.get('windup', 0),
         'targetTag': 'sas_target_%s_%s' % (name, RUN_TAG),
         'attackerTag': 'sas_attacker_%s_%s' % (name, RUN_TAG),
     }
@@ -493,6 +537,13 @@ def build_sites(connection, settings, assertions, scenario, site_defs):
                     % (state['site']['name'], levels or 'none'))
         if state['site'].get('slow'):
             require_command(connection, expand(settings['slowAttacker'], state['context']),
+                            allow_empty=False)
+        if state['site'].get('windup'):
+            # /attribute refuses to touch a mob that does not carry the attribute, so this step is
+            # also the check that the mod actually injected the default onto mobs: a failure here
+            # means every mob would silently keep the vanilla base.
+            require_command(connection,
+                            expand(settings['setWindupAttribute'], state['context']),
                             allow_empty=False)
 
     return states
@@ -903,6 +954,45 @@ def check_released(states, assertions):
           'first hit %d)' % (MULTIPLIER, husk['firstHitTick']))
 
 
+def check_attribute(states, assertions):
+    scaled = by_name(states, WINDUP_HUSK_SITE)
+    attribute_only = by_name(states, WINDUP_ZOMBIE_SITE)
+    vanilla_default = by_name(states, DEFAULT_WINDUP_SITE)
+
+    for state in (scaled, attribute_only, vanilla_default):
+        if state['firstHitTick'] is None:
+            raise TestFailure('%s never took damage within %d ticks'
+                              % (state['site']['name'], state['windowTicks']))
+    if attribute_only['firstHitTick'] < assertions['minAttributeFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the '
+                          'attribute set to %g ticks did not reach the swing duration (a vanilla '
+                          '6 tick swing lands within its targeting phase)'
+                          % (WINDUP_ZOMBIE_SITE, attribute_only['firstHitTick'],
+                             assertions['minAttributeFirstHitTick'], WINDUP_TICKS))
+    if scaled['firstHitTick'] < assertions['minAttributeScaledFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the x2 '
+                          'entry did not multiply the %g tick attribute'
+                          % (WINDUP_HUSK_SITE, scaled['firstHitTick'],
+                             assertions['minAttributeScaledFirstHitTick'], WINDUP_TICKS))
+    separation = scaled['firstHitTick'] - attribute_only['firstHitTick']
+    if separation < assertions['minAttributeSeparationTicks']:
+        raise TestFailure('the x2 arena landed only %d ticks after the arena without an entry '
+                          '(expected at least %d): the attribute and the config multiplier are not '
+                          'independent factors'
+                          % (separation, assertions['minAttributeSeparationTicks']))
+    if vanilla_default['firstHitTick'] > assertions['maxVanillaFirstHitTick']:
+        raise TestFailure('%s landed its first hit at tick %d, above the %d tick bound: a mob left '
+                          'at the attribute default must keep the vanilla base (the same x2 entry '
+                          'alone lands near 12 ticks)'
+                          % (DEFAULT_WINDUP_SITE, vanilla_default['firstHitTick'],
+                             assertions['maxVanillaFirstHitTick']))
+
+    print('      attribute %g ticks alone: first hit %d; with the x2 entry: %d (separation %d); '
+          'attribute left at the default: first hit %d'
+          % (WINDUP_TICKS, attribute_only['firstHitTick'], scaled['firstHitTick'], separation,
+             vanilla_default['firstHitTick']))
+
+
 CHECKS = {
     'deferral': check_deferral,
     'multiplier': check_multiplier,
@@ -912,6 +1002,7 @@ CHECKS = {
     'ignored-entry': check_ignored_entry,
     'blacklist': check_blacklist,
     'deleted-blacklist': check_released,
+    'attribute': check_attribute,
     'vertical': check_vertical,
     'reach': check_reach,
 }

@@ -5,13 +5,22 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 按实体类型缩放攻击前摇：实体类型 id 到倍率的映射来自模组的 JSON 配置。
+ * 把实体属性给出的前摇基数与 JSON 配置里的倍率合成最终挥击时长。
  *
- * <p>各 target 把攻击者的实体 id 与原版挥击时长传入，返回的时长同时驱动攻击动画与延迟队列；
- * 未知 id 使用 {@link #DEFAULT_MULTIPLIER}，所以配置缺失或为空时与原版时序完全一致。
+ * <p>各 target 把攻击者的实体 id、属性 {@code strikeafterswing:attack_windup} 的值和原版
+ * {@code getCurrentSwingDuration} 的返回值传入：属性替代原版写死的基数（{@link #VANILLA_BASE_TICKS}），
+ * 原版自己在基数之上的加减（急迫/挖掘疲劳；26.1.2 还包括手持物品的挥击动画时长）以差值形式保留，
+ * 再乘上配置文件里该实体的倍率——属性与倍率是**独立乘算**关系。没有倍率条目时用
+ * {@link #DEFAULT_MULTIPLIER}，所以配置缺失或为空时得到的就是属性值；属性本身默认等于原版基数，
+ * 因此什么都不配时与本模组改造前逐 tick 一致。
  */
 public final class WindupMultipliers {
     public static final double DEFAULT_MULTIPLIER = 1.0D;
+    /**
+     * 原版 {@code getCurrentSwingDuration} 的固定基数，也是属性 {@code strikeafterswing:attack_windup}
+     * 的默认值与取值范围下限的参照：1.16.5–1.21.1 是写死的 6，26.1.2 是物品 {@code SwingAnimation} 的默认时长。
+     */
+    public static final double VANILLA_BASE_TICKS = 6.0D;
     /** 防止写错的倍率把前摇变成一个永不结束的等待。 */
     public static final int MAX_SWING_DURATION_TICKS = 72000;
 
@@ -32,8 +41,16 @@ public final class WindupMultipliers {
         return multiplier == null ? DEFAULT_MULTIPLIER : multiplier.doubleValue();
     }
 
-    public static int scaleSwingDuration(String entityId, int baseTicks) {
-        long scaled = Math.round(baseTicks * multiplierFor(entityId));
+    /**
+     * 最终挥击时长 = 四舍五入(（属性基数 + 原版在基数之上的加减）× 配置倍率)，并夹到
+     * [1, {@link #MAX_SWING_DURATION_TICKS}]。
+     *
+     * @param attributeTicks 属性给出的前摇基数（tick），生物没有该属性时传 {@link #VANILLA_BASE_TICKS}
+     * @param vanillaTicks   原版 {@code getCurrentSwingDuration} 的返回值，用来取出原版自己的加减量
+     */
+    public static int resolve(String entityId, double attributeTicks, int vanillaTicks) {
+        double windup = attributeTicks + (vanillaTicks - VANILLA_BASE_TICKS);
+        long scaled = Math.round(windup * multiplierFor(entityId));
         if (scaled < 1L) {
             return 1;
         }

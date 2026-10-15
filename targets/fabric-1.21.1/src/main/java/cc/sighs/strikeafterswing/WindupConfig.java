@@ -28,6 +28,9 @@ import java.util.Set;
  *
  * <p>两份文件都按 mtime 或大小变化在最多两秒后的下一次查询时自动重载，不需要重启；文件被删除则退回
  * 默认值（倍率清空、黑名单清空）且不重建。客户端与服务端都会各自读取自己实例的那份配置。
+ *
+ * <p>倍率作用在 {@link WindupAttribute} 给出的前摇基数上（属性缺省等于原版基数），两者独立乘算；
+ * 合成公式在 {@code common} 的 {@code WindupMultipliers#resolve}。
  */
 public final class WindupConfig {
     private static final Logger LOGGER = LogManager.getLogger("strikeafterswing");
@@ -59,14 +62,15 @@ public final class WindupConfig {
     private WindupConfig() {
     }
 
-    public static int scaleSwingDuration(LivingEntity entity, int baseTicks) {
+    public static int scaleSwingDuration(LivingEntity entity, int vanillaTicks) {
         reloadIfDue();
         String id = entityId(entity);
         if (WindupBlacklist.isBlacklisted(id)) {
-            // 黑名单生物完全不接管：倍率对它不生效，挥击动画保持原版时长。
-            return baseTicks;
+            // 黑名单生物完全不接管：属性与倍率都不生效，挥击动画保持原版时长。
+            return vanillaTicks;
         }
-        return WindupMultipliers.scaleSwingDuration(id, baseTicks);
+        // 属性给前摇基数（缺省等于原版基数），配置文件给倍率，两者独立乘算。
+        return WindupMultipliers.resolve(id, WindupAttribute.windupTicks(entity), vanillaTicks);
     }
 
     /** 黑名单生物：本模组不延后它的攻击，直接走原版。 */

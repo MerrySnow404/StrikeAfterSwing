@@ -24,6 +24,8 @@
   "longSwing": "effect give @e[tag={attackerTag},limit=1] minecraft:mining_fatigue 900 255 true",
   "_comment_slowAttacker": "减速只用来阻止攻击者追击撤出范围的村民，级别取 5（速度约 0.1 倍）而不是 255：MOVEMENT_SPEED 的修饰符是 MULTIPLY_TOTAL，255 级在 1.20.1 上会把速度推成负数，攻击者于是完全不挥击，测试会误报成'模组没工作'。",
   "slowAttacker": "effect give @e[tag={attackerTag},limit=1] minecraft:slowness 99999 5 true",
+  "_comment_setWindupAttribute": "把攻击前摇属性设成一个具体 tick 数：属性替代原版写死的基数，windup.json 的倍率再乘在它上面。命令失败（例如生物身上没有这个属性）会让 attribute 场景直接 FAIL。",
+  "setWindupAttribute": "attribute @e[tag={attackerTag},limit=1] strikeafterswing:attack_windup base set {windup}",
   "escapeTarget": "tp @e[tag={targetTag},limit=1] {escapeX} {y} {z}",
   "_comment_lift": "把村民抬到攻击者头顶上方的 1x1 平台上（liftTo 是相对地面的格数）：先垫方块再 tp，村民落回平台后就稳定停在那个高度，不会像单一速度那样掉回来。",
   "liftPad": "setblock {x} {liftPadY} {z} minecraft:stone",
