@@ -9,15 +9,14 @@
 
 ## Affected Targets
 
-- [ ] Forge 1.16.5
-- [ ] Forge 1.18.2
-- [ ] Forge 1.19.2
 - [ ] Forge 1.20.1
+- [ ] Forge 1.19.2
+- [ ] Forge 1.18.2
 - [ ] Fabric 1.20.1
 - [ ] Fabric 1.21.1
+- [ ] Fabric 26.1
 - [ ] NeoForge 1.21.1
-- [ ] Fabric 26.1.2
-- [ ] NeoForge 26.1.2
+- [ ] NeoForge 26.1
 - [ ] `common`
 
 ## Summary
@@ -45,3 +44,4 @@ Runtime verification:
 ## Release Notes
 
 State which loader/version jars should include this change and any known limitation.
+

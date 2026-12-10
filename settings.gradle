@@ -1,3 +1,5 @@
 rootProject.name = 'StrikeAfterSwing'
 
-include 'common'
+includeBuild('common') {
+    name = 'common'
+}

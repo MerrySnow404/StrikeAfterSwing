@@ -8,6 +8,3 @@ pluginManagement {
 }
 
 rootProject.name = 'StrikeAfterSwing-forge-1.16.5'
-
-include 'common'
-project(':common').projectDir = file('../../common')

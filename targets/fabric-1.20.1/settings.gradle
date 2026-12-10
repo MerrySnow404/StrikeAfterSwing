@@ -7,6 +7,3 @@ pluginManagement {
 }
 
 rootProject.name = 'StrikeAfterSwing-fabric-1.20.1'
-
-include 'common'
-project(':common').projectDir = file('../../common')

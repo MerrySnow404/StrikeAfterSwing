@@ -14,18 +14,14 @@ apply plugin: 'net.minecraftforge.gradle'
 apply plugin: 'org.spongepowered.mixin'
 apply plugin: 'java'
 
-def properties = new Properties()
-file('../../gradle.properties').withInputStream { properties.load(it) }
-file('gradle.properties').withInputStream { properties.load(it) }
-properties.each { key, value -> ext.set(key.toString(), value.toString()) }
-
-group = mod_group_id
-version = mod_version
-
-archivesBaseName = "${mod_name}-forge-1.16.5"
+apply from: file('../../gradle/target-conventions/shared.gradle')
 
 sourceCompatibility = JavaVersion.VERSION_1_8
 targetCompatibility = JavaVersion.VERSION_1_8
+
+commonJava {
+    // Exclude only common files with confirmed differences for this target.
+}
 
 minecraft {
     mappings channel: forge_116_mapping_channel, version: forge_116_mapping_version
@@ -61,17 +57,18 @@ dependencies {
 }
 
 tasks.named('processResources', ProcessResources).configure {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     def replaceProperties = [
-            minecraft_version: forge_116_minecraft_version,
+            minecraft_version     : forge_116_minecraft_version,
             minecraft_version_range: forge_116_minecraft_version_range,
-            forge_version_range: forge_116_version_range,
-            loader_version_range: forge_116_loader_version_range,
-            mod_id: mod_id,
-            mod_name: mod_name,
-            mod_license: mod_license,
-            mod_version: mod_version,
-            mod_authors: mod_authors,
-            mod_description: mod_description
+            forge_version_range   : forge_116_version_range,
+            loader_version_range  : forge_116_loader_version_range,
+            mod_id                : mod_id,
+            mod_name              : mod_name,
+            mod_license           : mod_license,
+            mod_version           : mod_version,
+            mod_authors           : mod_authors,
+            mod_description       : mod_description
     ]
     inputs.properties replaceProperties
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
@@ -89,5 +86,3 @@ tasks.named('jar', Jar).configure {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
-
-apply from: file('../../gradle/target-conventions/target.gradle')

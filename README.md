@@ -79,45 +79,55 @@
 
 ## IDEA
 
-直接打开任意 `targets/<loader>-<version>/` 目录。IDEA 会导入当前 target 与可编辑的 `../../common` 源码模块，只下载该 target 的加载器和 Minecraft 依赖。
+单版本开发直接打开 `targets/<loader>-<version>/`：IDEA 导入当前 target，并把 `../../common/src/main/java` 原目录作为该 target 的共享源码根，按当前 target 的 Minecraft / loader 类路径解析；不再导入独立 common 模块，也不索引 build 中的共享源码副本。从旧结构升级后执行一次 **Reload All Gradle Projects**。
+
+全版本工作区打开 **`idea-workspace/`**，Gradle JVM 选 JDK 21，使用工作区自己的 wrapper。默认完整导入 `neoforge-1.21.1`；仓库根作为普通浏览内容根，可搜索和编辑 `docs/`、`scripts/`、`.github/`、公共 `gradle/` 与其他 target 文件。主版本在 `idea-workspace/gradle.properties` 的 `workspace_main_target` 配置，改动后重新加载 Gradle。
+
+```powershell
+cd idea-workspace
+.\gradlew.bat workspaceInfo
+.\gradlew.bat :main-neoforge-1.21.1:build
+```
+
+切换主版本后把任务路径中的 `main-neoforge-1.21.1` 换成 `main-<所选目录名>`；工作区共用同一套 Gradle/JVM，不会使用被包含 target 的 wrapper。
 
 ## Target
 
-| Target | JDK | 构建命令 |
+| Target | Gradle JVM | 构建命令 |
 | --- | --- | --- |
 | `forge-1.16.5` | JDK 8 | `targets\forge-1.16.5\.\gradlew.bat clean build` |
-| `forge-1.18.2` | JDK 17 | `targets\forge-1.18.2\.\gradlew.bat clean build` |
-| `forge-1.19.2` | JDK 17 | `targets\forge-1.19.2\.\gradlew.bat clean build` |
+| `forge-1.18.2` | JDK 21 | `targets\forge-1.18.2\.\gradlew.bat clean build` |
+| `forge-1.19.2` | JDK 21 | `targets\forge-1.19.2\.\gradlew.bat clean build` |
 | `forge-1.20.1` | JDK 21 | `targets\forge-1.20.1\.\gradlew.bat clean build` |
-| `fabric-1.20.1` | JDK 21 | `targets\fabric-1.20.1\.\gradlew.bat clean build` |
+| `fabric-1.20.1` | JDK 17 | `targets\fabric-1.20.1\.\gradlew.bat clean build` |
 | `fabric-1.21.1` | JDK 21 | `targets\fabric-1.21.1\.\gradlew.bat clean build` |
 | `neoforge-1.21.1` | JDK 21 | `targets\neoforge-1.21.1\.\gradlew.bat clean build` |
-| `fabric-26.1.2` | JDK 25 | `targets\fabric-26.1.2\.\gradlew.bat clean build` |
-| `neoforge-26.1.2` | JDK 25 | `targets\neoforge-26.1.2\.\gradlew.bat clean build` |
+| `fabric-26.1` | JDK 25 | `targets\fabric-26.1\.\gradlew.bat clean build` |
+| `neoforge-26.1` | JDK 25 | `targets\neoforge-26.1\.\gradlew.bat clean build` |
 
-Fabric 26.1.2 使用 Fabric Loom 1.17 的无开发映射工作流和 Gradle 9.5.1；Forge 1.16.5 使用 ForgeGradle 4.1 和 Gradle 6.9.4。每个 target 都必须用自己 `ci.properties` 声明的 JDK 单独构建。
+Forge 1.18.2/1.19.2/1.20.1 使用 NeoForge ModDevGradle 的 `legacyforge` 插件与 Gradle 8.14.4；Fabric 26.1 使用 Fabric Loom 1.18.2 与 Gradle 9.7.1；NeoForge 26.1 使用 Gradle 9.5.1；Forge 1.16.5 仍使用 ForgeGradle 4.1 与 Gradle 6.9.4。每个 target 都必须用自己 `ci.properties` 声明的 JDK 单独构建。
 
-`forge-1.16.5` 目前 `ci.enabled=false`，不在 CI 矩阵中：ForgeGradle 4.1 需要 `net.minecraft:mappings_official:1.16.5`，该工件已从 Forge 的 maven 下架（zip 与 pom 均为 404），冷缓存构建会在 `createMcpToSrg` 失败；改用 MCP snapshot 通道虽然还能取到映射，但会撞上 FG 4.1 自身写目录失败的 bug。这属于上游问题，本机存在既有 ForgeGradle MCP 缓存时该 target 仍能正常构建、测试与发布。
+`forge-1.16.5` 目前 `ci.enabled=false`，不在 CI 矩阵中：ForgeGradle 4.1 需要 `net.minecraft:mappings_official:1.16.5`，该工件已从 Forge 的 maven 下架（zip 与 pom 均为 404），冷缓存构建会在 `createMcpToSrg` 失败。这属于上游问题；本机存在既有 ForgeGradle MCP 缓存时该 target 仍能正常构建。它保留旧构建链，因此不应用 `hot-debug.gradle` 与 `publish.gradle`。
 
-根项目默认只同步 `common`。使用 JDK 21 时可选择性构建四个 JDK 21 的 target：
+根项目默认只同步 `common`。`-Ptarget` 和 `-PallTargets=true` 会扫描 `targets/` 的 `ci.properties`，不会维护固定版本列表：
 
 ```powershell
 .\gradlew.bat '-Ptarget=forge-1.20.1' build
 .\gradlew.bat '-Ptarget=fabric-1.20.1' build
-.\gradlew.bat '-Ptarget=fabric-1.21.1' build
-.\gradlew.bat '-Ptarget=neoforge-1.21.1' build
 .\gradlew.bat -PallTargets=true build
 ```
 
-`forge-1.16.5`（JDK 8）、`forge-1.18.2` 与 `forge-1.19.2`（JDK 17）、`fabric-26.1.2` 与 `neoforge-26.1.2`（JDK 25）因 JDK 要求不同，不纳入根项目的聚合构建。
+`-PallTargets=true` 只聚合 `ci.java` 不高于当前 Gradle JVM 的已启用 target，并打印因 JDK 要求被跳过的目标；它不能替代各 target 用自己 JDK 的独立构建。`forge-1.16.5`（JDK 8）、`fabric-26.1` 与 `neoforge-26.1`（JDK 25）通常需要在各自目录独立构建。
 
 ## 结构
 
-- `common/`: 不依赖 Minecraft 或任意 loader 的共享 Java 代码。
+- `common/`: 共享源码树，放所有没有确证版本差异的代码；它保留独立构建入口（`gradlew -p common build`），但不再作为 target 的子项目导入。
 - `targets/*`: loader 和版本专属入口、metadata、资源及 API 适配；每个 target 自己构建可发布的 jar。
-- `gradle/publish.gradle`: 根项目唯一的发布配置，一次命令发布全部 target。
-- `gradle/target-conventions/target.gradle`: 所有 target 共用的构建约定（`libs/` 本地依赖、共享资源、把 `common/src/main/java` 并入 target 一起编译）。
-- `scripts/`: CI 与本地的 target 发现、构建脚本，以及 `scripts/behavior-test/` 运行期行为测试。
+- `gradle/target-conventions/shared.gradle`: 所有 target 共用的属性加载、`common` 源码/资源接入、本地依赖与测试约定。
+- `gradle/target-conventions/hot-debug.gradle`: AutoJS 热调试运行时依赖，仅进入开发运行配置。
+- `gradle/target-conventions/publish.gradle`: 每个 target 自己的发布约定。
+- `idea-workspace/`: IDEA 全版本工作区，默认完整导入主 target，其余目录只浏览。
+- `scripts/`: CI 与本地的 target 发现、构建脚本，`init-project.ps1` 项目初始化，以及 `scripts/behavior-test/` 运行期行为测试。
 - `legacy-build/`: 迁移前的混合构建脚本归档，只供历史排查。
 
 ## 共享资源
@@ -138,8 +148,8 @@ targets/forge-1.20.1/libs/
 targets/fabric-1.20.1/libs/
 targets/fabric-1.21.1/libs/
 targets/neoforge-1.21.1/libs/
-targets/fabric-26.1.2/libs/
-targets/neoforge-26.1.2/libs/
+targets/fabric-26.1/libs/
+targets/neoforge-26.1/libs/
 ```
 
 本地 jar 的传递依赖无法自动推导。若某个 jar 还依赖其他库，需要将这些库也放入同一个 `libs/` 目录，或按常规方式声明依赖。
@@ -158,7 +168,7 @@ ci.attempts=3
 
 ```powershell
 .\scripts\discover-targets.ps1                 # 输出 CI 将要使用的矩阵
-.\scripts\build-target.ps1 -Target fabric-26.1.2 # 用声明的 JDK 构建单个 target
+.\scripts\build-target.ps1 -Target fabric-26.1   # 用声明的 JDK 构建单个 target
 ```
 
 ## 行为测试
@@ -230,27 +240,18 @@ python .\scripts\behavior-test\modded-attacker-probe.py
 
 ## 发布
 
-发布只在**仓库根项目**配置和触发（`gradle/publish.gradle`），一份配置发布全部 target，不需要逐个版本单独发布。发布清单由根项目自动读取：每个 `targets/*/` 的加载器取目录名、Minecraft 版本取该 target 自己的 `gradle.properties`，jar 取 `targets/<dir>/build/libs/`。
+每个 target 自己应用 `gradle/target-conventions/publish.gradle`，在自己的目录发布该 loader/版本的 jar。脚本从 target 的 `gradle.properties` 读取唯一的 `<loader>_*_minecraft_version` 键，artifactId 为 `<mod_name>-<target 目录名>`；包含 `SNAPSHOT` 的版本发往 `maven-snapshots`，其余发往 `maven-releases`。
 
-发布前必须先用每个 target 自己的 JDK 构建好 jar —— 发布任务不会触发构建：
-
-```powershell
-.\gradlew.bat -PallTargets=true build                                  # 四个 JDK 21 target
-cd targets\forge-1.16.5; .\gradlew.bat build; cd ..\..                  # JDK 8
-cd targets\forge-1.18.2; .\gradlew.bat build; cd ..\..                  # JDK 17
-cd targets\forge-1.19.2; .\gradlew.bat build; cd ..\..                  # JDK 17
-cd targets\fabric-26.1.2; .\gradlew.bat build; cd ..\..                 # JDK 25
-cd targets\neoforge-26.1.2; .\gradlew.bat build; cd ..\..               # JDK 25
-```
-
-然后回到仓库根发布全部版本：
+先用对应 JDK 在 target 目录构建，再发布：
 
 ```powershell
+cd targets\forge-1.20.1
+.\gradlew.bat clean build
 .\gradlew.bat publishMods        # CurseForge + Modrinth
 .\gradlew.bat publish            # Sighs Maven 仓库
 ```
 
-两个平台的项目 ID 是所有 target 共用的非敏感信息，在根 `gradle.properties` 中取消注释并填写；token 只从环境变量读取，不要写入仓库：
+根 `gradle.properties` 中的两个项目 ID 是所有 target 共用的非敏感信息，token 和 Maven 凭据只从环境变量读取：
 
 ```properties
 publish_curseforge_project_id=你的CurseForge项目ID
@@ -260,18 +261,12 @@ publish_modrinth_project_id=你的Modrinth项目ID
 ```powershell
 $env:CURSEFORGE_TOKEN = '...'
 $env:MODRINTH_TOKEN = '...'
+$env:SIGHS_PUBLISH_USER = '...'
+$env:SIGHS_PUBLISH_PASSWORD = '...'
 $env:PUBLISH_CHANGELOG = '本次版本的更新说明' # 可选
-
-.\gradlew.bat publishMods
 ```
 
-只想发布部分版本时用 `-PpublishTargets=`：
-
-```powershell
-.\gradlew.bat -PpublishTargets=forge-1.20.1,fabric-26.1.2 publishMods
-```
-
-单个平台/单个版本的任务名形如 `publishCurseforgeForge1201`、`publishModrinthFabric2612`。`checkPublishJars` 会先校验所有待发布 jar 都已构建，缺失时直接列出路径和构建命令。细节见 [docs/PUBLISHING.md](docs/PUBLISHING.md)。
+发布前必须用每个 target 自己的 JDK 完成 `clean build`，并检查 jar 内的 metadata、共享 class/resources 与版本范围；一个发布 jar 只对应一个 loader 和一个 Minecraft 版本。`forge-1.16.5` 目前保留旧构建链，未应用 `publish.gradle`，因此不参与逐 target 发布。细节见 [docs/PUBLISHING.md](docs/PUBLISHING.md)。
 
 ## 版本参考
 
