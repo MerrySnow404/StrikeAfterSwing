@@ -1,6 +1,7 @@
 package cc.sighs.strikeafterswing;
 
 import cc.sighs.strikeafterswing.common.AttackBridge;
+import cc.sighs.strikeafterswing.common.AttackReach;
 import cc.sighs.strikeafterswing.common.PendingAttackManager;
 import cc.sighs.strikeafterswing.mixin.MobAccessor;
 import net.minecraft.core.component.DataComponents;
@@ -25,7 +26,12 @@ public final class FabricAttackHandler {
                 }
 
                 @Override
-                public boolean isTargetInReach(Mob attacker, Entity target) {
+                public double horizontalDistanceSq(Mob attacker, Entity target) {
+                    return AttackReach.horizontalDistanceSq(attacker.getX(), attacker.getZ(), target.getX(), target.getZ());
+                }
+
+                @Override
+                public boolean isTargetInReach(Mob attacker, Entity target, double committedDistanceSq) {
                     // 用原版自己的近战范围判定（1.21+ 是攻击盒相交，26.1.2 还会算上 ATTACK_RANGE 组件）。
                     if (!(target instanceof LivingEntity)) {
                         return true;
@@ -50,12 +56,16 @@ public final class FabricAttackHandler {
                     AABB hitbox = living.getBoundingBox();
                     AABB maxBox = accessor.strikeafterswing$getAttackBoundingBox(maxRange);
                     double dy = hitbox.minY - maxBox.minY;
-                    if (!maxBox.move(0.0, dy, 0.0).intersects(hitbox)) {
-                        return false;
+                    if (maxBox.move(0.0, dy, 0.0).intersects(hitbox)
+                            && (minRange <= 0.0
+                                    || !accessor.strikeafterswing$getAttackBoundingBox(minRange)
+                                            .move(0.0, dy, 0.0).intersects(hitbox))) {
+                        return true;
                     }
-                    return minRange <= 0.0
-                            || !accessor.strikeafterswing$getAttackBoundingBox(minRange)
-                                    .move(0.0, dy, 0.0).intersects(hitbox);
+                    // 原版攻击盒只覆盖原版固定范围；模组武器（Better Combat、百年战争等）会把
+                    // AI 的攻击距离扩到 2.5–4.5 格，士兵也停在那里。入队时 AI 已经确认过可达，
+                    // 允许目标在入队距离附近小幅移动，避免把整次命中误判成跑出范围。
+                    return AttackReach.withinCommittedReach(horizontalDistanceSq(attacker, target), committedDistanceSq);
                 }
 
                 @Override

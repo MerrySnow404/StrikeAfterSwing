@@ -39,11 +39,15 @@ Every behaviour the mod implements gets its own scenario on a live dedicated ser
    on the mod (the husk goes back to its x20 deferral), the same deletion fallback the windup
    file already has.
 11. ``attribute`` - the attack windup is an entity attribute (``strikeafterswing:attack_windup``,
-   in ticks) and the config multiplier applies on top of it, independently. Three arenas isolate
-   the two factors: a husk at 150 ticks with a x2 entry, a zombie at 150 ticks with no entry, and a
-   husk left at the default 6 ticks with the same x2 entry. Each is set with
-   ``/attribute ... base set``, so this also proves mobs actually carry the attribute (a mob
-   without it fails the command outright).
+   in ticks) and the config multiplier applies on top of it, independently. Two arenas isolate the
+   two factors: a husk at 150 ticks with a x2 entry, and a zombie at 150 ticks with no entry. Both
+   are set with ``/attribute ... base set``, so this also proves mobs actually carry the attribute
+   (a mob without it fails the command outright). The default attribute value is left to the other
+   scenarios, which all run unconfigured mobs and pin their vanilla timing.
+12. ``minimum`` - ``limits.json`` raises the floor of the final swing duration (``minWindupTicks``).
+   A husk at the vanilla 6 ticks and a zombie whose x0.01 entry computes a fraction of a tick both
+   have to land at the 200 tick floor, while a husk at maximum Mining Fatigue keeps its 518 tick
+   swing: the floor is a lower bound, not a replacement, and it applies after the config multiplier.
 
 The first hit on each villager is timestamped with ``time query gametime``, so every number is
 in game ticks and therefore independent of server lag. With the mod loaded the long-swing
@@ -91,13 +95,18 @@ BLACKLISTED = ['minecraft:husk']
 BLACKLISTED_SITE = 'blacklisted-husk'
 LISTED_ZOMBIE_SITE = 'listed-zombie'
 RELEASED_SITE = 'released-husk'
-# The attribute scenario sets the windup attribute to 150 ticks on two of its three arenas; the
-# third stays at the attribute's default (6 ticks, i.e. the vanilla base). 150 keeps the two
-# factors far apart even with the targeting phase noise (a 6 tick swing lands within 22..62).
+# The attribute scenario sets the windup attribute to 150 ticks on both of its arenas, one with a
+# x2 config entry and one without. 150 keeps the two factors far apart even with the targeting
+# phase noise.
 WINDUP_TICKS = 150.0
 WINDUP_HUSK_SITE = 'windup-husk'
 WINDUP_ZOMBIE_SITE = 'windup-zombie'
-DEFAULT_WINDUP_SITE = 'default-windup-husk'
+# The minimum scenario floors every swing at 200 ticks (10 s); the short arenas are 6 ticks and a
+# x0.01 entry (~0 ticks), the long one is 518 ticks from maximum Mining Fatigue.
+MIN_WINDUP_TICKS = 200
+FLOORED_HUSK_SITE = 'floored-husk'
+FLOORED_ZOMBIE_SITE = 'floored-zombie'
+LONG_WINDUP_SITE = 'long-windup-husk'
 
 # Arena A stays inside the spawn chunks; arena B needs the chunk of its own position loaded,
 # which siteSetup does with proper chunk coordinates.
@@ -226,20 +235,38 @@ SCENARIOS = [
         'name': 'attribute',
         'config': {'minecraft:husk': 2.0},
         # The windup attribute replaces the vanilla fixed base and the config multiplier applies
-        # on top of it, independently. Three arenas isolate the two factors with one x2 husk entry:
-        # a husk at 150 ticks (150 x2 = ~300), a zombie at 150 ticks with no entry (~150, so the
-        # attribute alone drives the windup) and a husk left at the default 6 ticks (~12, i.e.
-        # exactly what the mod did before the attribute existed). 150 ticks keeps those signals
-        # far apart: the targeting phase noise is at most ~60 ticks. The attribute is set through
-        # /attribute, so this also proves mobs really carry it: a mob without it makes the command
-        # fail and the scenario aborts.
+        # on top of it, independently. Two arenas isolate the two factors with one x2 husk entry:
+        # a husk at 150 ticks (150 x2 = ~300) and a zombie at 150 ticks with no entry (~150, so the
+        # attribute alone drives the windup). Both bounds are lower bounds, so an arena whose chunk
+        # starts ticking late (which happens on loaded CI runners, and is what an x=200 arena did)
+        # cannot turn this scenario red. The attribute is set through /attribute, so this also
+        # proves mobs really carry it: a mob without it makes the command fail and the scenario
+        # aborts. The attribute's default value (which has to reproduce the vanilla base) is covered
+        # by the other scenarios, which all run unconfigured mobs.
         'windowTicks': 600,
         'sites': [
             {'name': WINDUP_HUSK_SITE, 'x': 0, 'attacker': 'husk', 'windup': WINDUP_TICKS,
              'hunger': False},
             {'name': WINDUP_ZOMBIE_SITE, 'x': 100, 'attacker': 'zombie', 'windup': WINDUP_TICKS,
              'hunger': False},
-            {'name': DEFAULT_WINDUP_SITE, 'x': 200, 'attacker': 'husk', 'hunger': False},
+        ],
+    },
+    {
+        'name': 'minimum',
+        'config': {'minecraft:zombie': 0.01},
+        'limits': {'minWindupTicks': MIN_WINDUP_TICKS},
+        # A floor exists so players can react to fast mobs, so it has to raise short windups to the
+        # configured minimum and leave long ones alone. Three arenas: a husk at the vanilla 6 ticks
+        # and a zombie whose x0.01 entry computes a fraction of a tick must both land at the 200
+        # tick floor (the second one proves the floor is applied *after* the multiplier), while a
+        # husk at maximum Mining Fatigue has to keep its 518 tick swing. Every bound is a lower
+        # bound, so a late-starting arena cannot turn this scenario red.
+        'windowTicks': 800,
+        'sites': [
+            {'name': FLOORED_HUSK_SITE, 'x': 0, 'attacker': 'husk', 'hunger': False},
+            {'name': FLOORED_ZOMBIE_SITE, 'x': 100, 'attacker': 'zombie', 'hunger': False},
+            {'name': LONG_WINDUP_SITE, 'x': 200, 'attacker': 'husk', 'longSwing': True,
+             'hunger': False},
         ],
     },
 ]
@@ -270,11 +297,16 @@ DEFAULT_ASSERTIONS = {
     'minScaledFirstHitTick': 100,
     'maxVanillaFirstHitTick': 90,
     'minTypeSeparationTicks': 40,
-    # attribute scenario: the attribute is 150 ticks and the config entry is x2, so the three
-    # arenas have to land near 150, 300 and 12 ticks. Every bound keeps a wide margin against the
-    # targeting phase noise (a 6 tick swing lands within 22..62 ticks), so a correct run cannot
-    # reach any of them: observed over all nine targets, 152..203 / 311..322 / 12..50 ticks with a
-    # 109..170 tick separation.
+    # minimum scenario: the floor is 200 ticks, so a 6 tick husk and a x0.01 zombie have to land at
+    # least 180 ticks in (without the floor they land at 6 + targeting phase, which has stayed
+    # below ~110 even on loaded CI runners). The long-swing arena keeps its 518 tick swing, so it
+    # reuses minDeferralTicks and catches a floor that replaces instead of raising.
+    'minFlooredFirstHitTick': 180,
+    # attribute scenario: the attribute is 150 ticks and the config entry is x2, so the two arenas
+    # have to land near 150 and 300 ticks. All three bounds are lower bounds, which is what makes
+    # them immune to the targeting phase (an arena whose chunk starts ticking late simply lands
+    # later): observed over all nine targets, 152..203 and 311..322 ticks with a 109..170 tick
+    # separation, and 170/322 with a 152 tick separation on the slowest CI runner.
     'minAttributeFirstHitTick': 120,
     'minAttributeScaledFirstHitTick': 260,
     'minAttributeSeparationTicks': 80,
@@ -655,17 +687,19 @@ def sample(connection, settings, assertions, states, window_ticks, start_tick):
         time.sleep(0.02)
 
 
-def run_scenario(connection, settings, assertions, scenario, path, blacklist_path):
+def run_scenario(connection, settings, assertions, scenario, path, blacklist_path, limits_path):
     print('')
     print('    scenario %-14s config: %s' % (scenario['name'],
                                              apply_config(path, scenario['config'])))
     print('    %-23sblacklist: %s'
           % ('', apply_config(blacklist_path, scenario.get('blacklist', DELETED))))
-    # The mod re-reads both files on a timer and only when a mob is actually attacking, so wait
+    print('    %-23slimits: %s'
+          % ('', apply_config(limits_path, scenario.get('limits', DELETED))))
+    # The mod re-reads all files on a timer and only when a mob is actually attacking, so wait
     # in every scenario, deletions included: the next scenario's first swing has to happen more
-    # than one check interval after the rewrite, or it would still be queued with the old
-    # multiplier (which is exactly what a stale-config test must not measure). A scenario that
-    # does not name a blacklist deletes the file, so no scenario inherits an earlier one's list.
+    # than one check interval after the rewrite, or it would still be queued with the old values
+    # (which is exactly what a stale-config test must not measure). A scenario that does not name
+    # a blacklist or a floor deletes that file, so no scenario inherits an earlier one's values.
     time.sleep(assertions['reloadWaitSeconds'])
 
     # Start from a clean world: leftover mobs from an earlier scenario would fight on their own
@@ -957,9 +991,8 @@ def check_released(states, assertions):
 def check_attribute(states, assertions):
     scaled = by_name(states, WINDUP_HUSK_SITE)
     attribute_only = by_name(states, WINDUP_ZOMBIE_SITE)
-    vanilla_default = by_name(states, DEFAULT_WINDUP_SITE)
 
-    for state in (scaled, attribute_only, vanilla_default):
+    for state in (scaled, attribute_only):
         if state['firstHitTick'] is None:
             raise TestFailure('%s never took damage within %d ticks'
                               % (state['site']['name'], state['windowTicks']))
@@ -980,17 +1013,37 @@ def check_attribute(states, assertions):
                           '(expected at least %d): the attribute and the config multiplier are not '
                           'independent factors'
                           % (separation, assertions['minAttributeSeparationTicks']))
-    if vanilla_default['firstHitTick'] > assertions['maxVanillaFirstHitTick']:
-        raise TestFailure('%s landed its first hit at tick %d, above the %d tick bound: a mob left '
-                          'at the attribute default must keep the vanilla base (the same x2 entry '
-                          'alone lands near 12 ticks)'
-                          % (DEFAULT_WINDUP_SITE, vanilla_default['firstHitTick'],
-                             assertions['maxVanillaFirstHitTick']))
 
-    print('      attribute %g ticks alone: first hit %d; with the x2 entry: %d (separation %d); '
-          'attribute left at the default: first hit %d'
-          % (WINDUP_TICKS, attribute_only['firstHitTick'], scaled['firstHitTick'], separation,
-             vanilla_default['firstHitTick']))
+    print('      attribute %g ticks alone: first hit %d; with the x2 entry: %d (separation %d)'
+          % (WINDUP_TICKS, attribute_only['firstHitTick'], scaled['firstHitTick'], separation))
+
+
+def check_minimum(states, assertions):
+    husk = by_name(states, FLOORED_HUSK_SITE)
+    zombie = by_name(states, FLOORED_ZOMBIE_SITE)
+    long_swing = by_name(states, LONG_WINDUP_SITE)
+
+    for state in (husk, zombie, long_swing):
+        if state['firstHitTick'] is None:
+            raise TestFailure('%s never took damage within %d ticks'
+                              % (state['site']['name'], state['windowTicks']))
+    for state in (husk, zombie):
+        if state['firstHitTick'] < assertions['minFlooredFirstHitTick']:
+            raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the %d '
+                              'tick floor is not raising that swing (without it the arena lands '
+                              'within its targeting phase)'
+                              % (state['site']['name'], state['firstHitTick'],
+                                 assertions['minFlooredFirstHitTick'], MIN_WINDUP_TICKS))
+    if long_swing['firstHitTick'] < assertions['minDeferralTicks']:
+        raise TestFailure('%s landed its first hit at tick %d, below the %d tick bound: the floor '
+                          'replaced the long swing instead of only raising short ones'
+                          % (LONG_WINDUP_SITE, long_swing['firstHitTick'],
+                             assertions['minDeferralTicks']))
+
+    print('      floor %d ticks: vanilla husk first hit %d, x0.01 zombie %d; maximum-fatigue husk '
+          'kept its swing at %d'
+          % (MIN_WINDUP_TICKS, husk['firstHitTick'], zombie['firstHitTick'],
+             long_swing['firstHitTick']))
 
 
 CHECKS = {
@@ -1003,6 +1056,7 @@ CHECKS = {
     'blacklist': check_blacklist,
     'deleted-blacklist': check_released,
     'attribute': check_attribute,
+    'minimum': check_minimum,
     'vertical': check_vertical,
     'reach': check_reach,
 }
@@ -1042,6 +1096,7 @@ def main():
 
     path = config_path(args.target)
     blacklist_path = config_path(args.target, 'blacklist.json')
+    limits_path = config_path(args.target, 'limits.json')
     connection = None
     failures = []
     try:
@@ -1054,7 +1109,8 @@ def main():
         wait_for_tick_rate(connection, settings, assertions)
 
         for scenario in scenarios:
-            states = run_scenario(connection, settings, assertions, scenario, path, blacklist_path)
+            states = run_scenario(connection, settings, assertions, scenario, path, blacklist_path,
+                                  limits_path)
             CHECKS[scenario['name']](states, assertions)
 
         print('')
@@ -1080,7 +1136,7 @@ def main():
             print('    (no RCON connection, server left running for inspection)')
         # Never leave a config file behind that a later run would inherit as its starting
         # state; the mod recreates its defaults when the files are missing.
-        for leftover in (path, blacklist_path):
+        for leftover in (path, blacklist_path, limits_path):
             try:
                 apply_config(leftover, DELETED)
             except OSError as error:

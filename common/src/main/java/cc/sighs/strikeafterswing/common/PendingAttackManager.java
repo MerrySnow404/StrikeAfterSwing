@@ -23,7 +23,8 @@ public final class PendingAttackManager<M, E> {
             return true;
         }
 
-        pendingAttacks.add(new PendingAttack<>(attacker, target, tickCounter + Math.max(1, delayTicks)));
+        double committedDistanceSq = bridge.horizontalDistanceSq(attacker, target);
+        pendingAttacks.add(new PendingAttack<>(attacker, target, tickCounter + Math.max(1, delayTicks), committedDistanceSq));
         return true;
     }
 
@@ -46,9 +47,10 @@ public final class PendingAttackManager<M, E> {
             return;
         }
 
-        // 挥击期间目标可能已经跑出攻击范围：结算前用原版的近战范围判定重新确认一次，
-        // 落空就丢弃这次命中（挥击动画照常播完，与原版打空一致）。
-        if (!bridge.isTargetInReach(attack.attacker, attack.target)) {
+        // 挥击期间目标可能已经跑开：先按原版近战范围复检，再用入队时的水平距离允许目标
+        // 小幅移动（自定义武器攻击距离的模组会停在更远的位置）。明显跑远就丢弃这次命中
+        // （挥击动画照常播完，与原版打空一致）。
+        if (!bridge.isTargetInReach(attack.attacker, attack.target, attack.committedDistanceSq)) {
             return;
         }
 
@@ -77,11 +79,13 @@ public final class PendingAttackManager<M, E> {
         private final M attacker;
         private final E target;
         private final long executeTick;
+        private final double committedDistanceSq;
 
-        private PendingAttack(M attacker, E target, long executeTick) {
+        private PendingAttack(M attacker, E target, long executeTick, double committedDistanceSq) {
             this.attacker = attacker;
             this.target = target;
             this.executeTick = executeTick;
+            this.committedDistanceSq = committedDistanceSq;
         }
     }
 }

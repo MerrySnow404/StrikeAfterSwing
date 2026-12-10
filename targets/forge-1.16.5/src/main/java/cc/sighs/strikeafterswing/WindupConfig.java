@@ -1,6 +1,7 @@
 package cc.sighs.strikeafterswing;
 
 import cc.sighs.strikeafterswing.common.WindupBlacklist;
+import cc.sighs.strikeafterswing.common.WindupLimits;
 import cc.sighs.strikeafterswing.common.WindupMultipliers;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
@@ -22,24 +23,27 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 读取 {@code config/strikeafterswing/} 下的两份配置：{@code windup.json}
- * （实体类型 id 到攻击前摇倍率的扁平映射，文件缺失或某个实体没有条目都表示 1.0）和
- * {@code blacklist.json}（完全不接管的实体类型 id 数组）。
+ * 读取 {@code config/strikeafterswing/} 下的三份配置：{@code windup.json}
+ * （实体类型 id 到攻击前摇倍率的扁平映射，文件缺失或某个实体没有条目都表示 1.0）、
+ * {@code blacklist.json}（完全不接管的实体类型 id 数组）和 {@code limits.json}
+ * （{@code minWindupTicks}：最终挥击时长的下限，0 表示不设下限）。
  *
- * <p>两份文件都按 mtime 或大小变化在最多两秒后的下一次查询时自动重载，不需要重启；文件被删除则退回
- * 默认值（倍率清空、黑名单清空）且不重建。客户端与服务端都会各自读取自己实例的那份配置。
+ * <p>三份文件都按 mtime 或大小变化在最多两秒后的下一次查询时自动重载，不需要重启；文件被删除则退回
+ * 默认值（倍率清空、黑名单清空、下限 0）且不重建。客户端与服务端都会各自读取自己实例的那份配置。
  *
  * <p>倍率作用在 {@link WindupAttribute} 给出的前摇基数上（属性缺省等于原版基数），两者独立乘算；
- * 合成公式在 {@code common} 的 {@code WindupMultipliers#resolve}。
+ * 合成公式在 {@code common} 的 {@code WindupMultipliers#resolve}，下限在乘完之后作为下界生效。
  */
 public final class WindupConfig {
     private static final Logger LOGGER = LogManager.getLogger("strikeafterswing");
     private static final Path DIR = FMLPaths.CONFIGDIR.get().resolve("strikeafterswing");
     private static final Path MULTIPLIER_FILE = DIR.resolve("windup.json");
     private static final Path BLACKLIST_FILE = DIR.resolve("blacklist.json");
-    /** 首次运行时写出来的示例内容；黑名单的示例必须是空的，否则更新后的首次运行就会静默排除掉那类生物。 */
+    private static final Path LIMITS_FILE = DIR.resolve("limits.json");
+    /** 首次运行时写出来的示例内容；黑名单与下限的示例必须是"不生效"的，否则更新后的首次运行就会改变行为。 */
     private static final String DEFAULT_MULTIPLIERS = "{\n  \"minecraft:zombie\": 1.0\n}\n";
     private static final String DEFAULT_BLACKLIST = "[]\n";
+    private static final String DEFAULT_LIMITS = "{\n  \"minWindupTicks\": 0\n}\n";
     /** 两次文件检查之间的最小间隔：足够快，又不至于每 tick 都去 stat 文件。 */
     private static final long CHECK_INTERVAL_NANOS = 2_000_000_000L;
 
@@ -56,6 +60,12 @@ public final class WindupConfig {
         @Override
         void apply(String json) {
             WindupBlacklist.replaceAll(json == null ? null : parseBlacklist(json));
+        }
+    };
+    private static final WatchedConfig LIMITS = new WatchedConfig(LIMITS_FILE, DEFAULT_LIMITS) {
+        @Override
+        void apply(String json) {
+            WindupLimits.replaceMin(json == null ? WindupLimits.DEFAULT_MIN_TICKS : parseMinTicks(json));
         }
     };
 
@@ -99,6 +109,7 @@ public final class WindupConfig {
         nextCheck = now + CHECK_INTERVAL_NANOS;
         MULTIPLIERS.reload();
         BLACKLIST.reload();
+        LIMITS.reload();
     }
 
     private static Map<String, Double> parseMultipliers(String json) {
@@ -142,6 +153,31 @@ public final class WindupConfig {
             blacklist.add(element.getAsString());
         }
         return blacklist;
+    }
+
+    /** 只认 {@code minWindupTicks}；不是对象、不是数字或为负时退回 0（不设下限），其它键不关心。 */
+    private static int parseMinTicks(String json) {
+        // 1.16.5 自带的 Gson 还没有静态的 JsonParser.parseString。
+        JsonElement root = new JsonParser().parse(json);
+        if (!root.isJsonObject()) {
+            LOGGER.warn("Windup limits {} must be a JSON object with \"minWindupTicks\": ticks", LIMITS_FILE);
+            return WindupLimits.DEFAULT_MIN_TICKS;
+        }
+        JsonElement value = root.getAsJsonObject().get("minWindupTicks");
+        if (value == null) {
+            return WindupLimits.DEFAULT_MIN_TICKS;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            LOGGER.warn("Ignoring minWindupTicks {}: not a number", value);
+            return WindupLimits.DEFAULT_MIN_TICKS;
+        }
+        double ticks = value.getAsDouble();
+        // 写成取反比较，这样 NaN 也会被拒绝。
+        if (!(ticks >= 0.0D) || Double.isInfinite(ticks)) {
+            LOGGER.warn("Ignoring minWindupTicks {}: must be a non-negative number of ticks", ticks);
+            return WindupLimits.DEFAULT_MIN_TICKS;
+        }
+        return (int) Math.round(ticks);
     }
 
     /** 一份按 mtime/大小节流热重载的 JSON 配置文件；解析与生效方式由各自的子类实现。 */

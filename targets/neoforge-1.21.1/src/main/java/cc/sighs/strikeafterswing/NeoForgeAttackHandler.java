@@ -1,6 +1,7 @@
 package cc.sighs.strikeafterswing;
 
 import cc.sighs.strikeafterswing.common.AttackBridge;
+import cc.sighs.strikeafterswing.common.AttackReach;
 import cc.sighs.strikeafterswing.common.PendingAttackManager;
 import cc.sighs.strikeafterswing.mixin.MobAccessor;
 import net.minecraft.world.entity.Entity;
@@ -22,7 +23,12 @@ public final class NeoForgeAttackHandler {
                 }
 
                 @Override
-                public boolean isTargetInReach(Mob attacker, Entity target) {
+                public double horizontalDistanceSq(Mob attacker, Entity target) {
+                    return AttackReach.horizontalDistanceSq(attacker.getX(), attacker.getZ(), target.getX(), target.getZ());
+                }
+
+                @Override
+                public boolean isTargetInReach(Mob attacker, Entity target, double committedDistanceSq) {
                     // 用原版自己的近战范围判定（1.21+ 是攻击盒相交）。
                     if (!(target instanceof LivingEntity)) {
                         return true;
@@ -40,7 +46,13 @@ public final class NeoForgeAttackHandler {
                     // 不需要那个细节，原版判定本身已经在上面那条快路径里跑过一遍）。
                     AABB attackBox = ((MobAccessor) attacker).strikeafterswing$getAttackBoundingBox();
                     AABB hitbox = living.getBoundingBox();
-                    return attackBox.move(0.0, hitbox.minY - attackBox.minY, 0.0).intersects(hitbox);
+                    if (attackBox.move(0.0, hitbox.minY - attackBox.minY, 0.0).intersects(hitbox)) {
+                        return true;
+                    }
+                    // 原版攻击盒只覆盖原版固定范围；模组武器（Better Combat、百年战争等）会把
+                    // AI 的攻击距离扩到 2.5–4.5 格，士兵也停在那里。入队时 AI 已经确认过可达，
+                    // 允许目标在入队距离附近小幅移动，避免把整次命中误判成跑出范围。
+                    return AttackReach.withinCommittedReach(horizontalDistanceSq(attacker, target), committedDistanceSq);
                 }
 
                 @Override

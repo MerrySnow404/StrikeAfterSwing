@@ -13,6 +13,8 @@ import java.util.Map;
  * 再乘上配置文件里该实体的倍率——属性与倍率是**独立乘算**关系。没有倍率条目时用
  * {@link #DEFAULT_MULTIPLIER}，所以配置缺失或为空时得到的就是属性值；属性本身默认等于原版基数，
  * 因此什么都不配时与本模组改造前逐 tick 一致。
+ *
+ * <p>最后再过一次 {@link WindupLimits} 的下限：短挥击被抬高到配置的最小值，长挥击不受影响。
  */
 public final class WindupMultipliers {
     public static final double DEFAULT_MULTIPLIER = 1.0D;
@@ -42,8 +44,8 @@ public final class WindupMultipliers {
     }
 
     /**
-     * 最终挥击时长 = 四舍五入(（属性基数 + 原版在基数之上的加减）× 配置倍率)，并夹到
-     * [1, {@link #MAX_SWING_DURATION_TICKS}]。
+     * 最终挥击时长 = 四舍五入(（属性基数 + 原版在基数之上的加减）× 配置倍率)，再过一次
+     * {@link WindupLimits} 的下限，最后夹到 [1, {@link #MAX_SWING_DURATION_TICKS}]。
      *
      * @param attributeTicks 属性给出的前摇基数（tick），生物没有该属性时传 {@link #VANILLA_BASE_TICKS}
      * @param vanillaTicks   原版 {@code getCurrentSwingDuration} 的返回值，用来取出原版自己的加减量
@@ -51,6 +53,10 @@ public final class WindupMultipliers {
     public static int resolve(String entityId, double attributeTicks, int vanillaTicks) {
         double windup = attributeTicks + (vanillaTicks - VANILLA_BASE_TICKS);
         long scaled = Math.round(windup * multiplierFor(entityId));
+        // 下限作用在最终时长上：只抬高过短的挥击，本来就更长的挥击原样保留。
+        if (scaled < WindupLimits.minTicks()) {
+            scaled = WindupLimits.minTicks();
+        }
         if (scaled < 1L) {
             return 1;
         }
